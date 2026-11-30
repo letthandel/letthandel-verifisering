@@ -117,10 +117,37 @@ const today = Date.now();
 // with ENABLE_GEO_VERIFY=1 on a separately supervised run.
 const ENABLE_GEO_VERIFY = process.env.ENABLE_GEO_VERIFY === '1';
 const isHttps = s => { try { return new URL(s).protocol === 'https:'; } catch { return false; } };
+// A transient 429/5xx/DNS/timeout should not remove an otherwise valid flyer.
+// Do not retry unauthorized access: that requires changing the integration.
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function json(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { Accept: 'application/json', 'User-Agent': 'LettHandel/1.0 (catalog metadata)' } });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-  return response.json();
+  let lastError;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'LettHandel/1.0 (catalog metadata)'
+        }
+      });
+      if (!response.ok) {
+        const error = new Error('HTTP ' + response.status);
+        error.status = response.status;
+        throw error;
+      }
+      return await response.json();
+    } catch (error) {
+      lastError = error;
+      const retryable = !error.status || error.status === 429 || error.status >= 500;
+      if (!retryable || attempt === 3) break;
+      console.warn('API temporary failure (attempt ' + attempt + '/3): ' +
+        error.message + '; retrying');
+      await pause(attempt * 1500);
+    }
+  }
+  throw new Error('Unable to fetch ' + new URL(url).pathname +
+    ': ' + (lastError?.message || 'unknown error'));
 }
 // A bad/missing local cache must not abort the scheduled job.
 let previous;
@@ -144,12 +171,17 @@ const previousUsable = (previous.offers || []).filter(o =>
 const previousActive = previousUsable.filter(stillValid);
 const updated = [];
 let successfulDealers = 0, failedDealers = 0;
+let freshCatalogs = 0;
+const failedChains = [];
 for (const [chain, dealerId] of DEALERS) {
   try {
     const catalogs = await json(CATALOGS(dealerId));
-    if (!Array.isArray(catalogs)) throw new Error('Unexpected catalog format');
-    const active = catalogs.filter(c =>
-      c && c.id && c.dealer_id === dealerId && Number(c.page_count) > 0 &&
+    const catalogItems = Array.isArray(catalogs) ? catalogs :
+      (Array.isArray(catalogs?.catalogs) ? catalogs.catalogs :
+      (Array.isArray(catalogs?.data) ? catalogs.data : null));
+    if (!catalogItems) throw new Error('Unexpected catalog format');
+    const active = catalogItems.filter(c =>
+      c && c.id && (c.dealer_id == null || String(c.dealer_id) === dealerId) && Number(c.page_count) > 0 &&
       (c.types?.includes('paged') || c.page_count > 0) &&
       dateMs(c.publish) != null && dateMs(c.publish) <= today &&
       dateMs(c.run_till) != null && dateMs(c.run_till) >= today
@@ -177,6 +209,7 @@ for (const [chain, dealerId] of DEALERS) {
           publish: catalog.publish || null
         }, geoCoverage.get(String(catalog.id)), oldMatch));
         count++;
+        freshCatalogs++;
       } catch (error) {
         // Keep the previous complete, still-valid edition when only this one
         // catalog's page endpoint has failed. Do not drop the whole chain.
@@ -201,22 +234,28 @@ for (const [chain, dealerId] of DEALERS) {
     successfulDealers++;
   } catch (error) {
     failedDealers++;
+    failedChains.push(chain + ': ' + error.message);
     const backup = previousActive.filter(o => o.chain === chain);
     updated.push(...backup);
     console.warn(chain + ': ' + error.message + ', retaining ' + backup.length + ' valid cached flyers');
   }
 }
-if (!successfulDealers) {
-  console.warn('All dealer feeds failed. Keeping last published offers.json untouched.');
-  process.exit(0);
+if (!successfulDealers || !freshCatalogs) {
+  // Do not overwrite published files, but FAIL the Action so monitoring notices.
+  // The app continues to use the last published JSON, without expired offers.
+  throw new Error('No new complete flyers could be fetched (' + failedDealers +
+    ' dealer errors). offers.json was not overwritten. ' +
+    failedChains.slice(0, 5).join(' | '));
 }
+console.log('Fresh complete catalogues: ' + freshCatalogs + ' across ' +
+  successfulDealers + ' dealer responses. Dealer errors: ' + failedDealers);
+if (failedChains.length) console.warn('Failed chains: ' + failedChains.join(' | '));
 const names = new Set(DEALERS.map(([name]) => name));
 updated.push(...previousActive.filter(o => !names.has(o.chain)));
 const unique = [...new Map(updated.filter(stillValid).map(o => [o.id, o])).values()]
   .sort((a, b) => a.chain.localeCompare(b.chain, 'nb') || a.id.localeCompare(b.id));
 if (!unique.length) {
-  console.warn('No current complete flyers found. Keeping last published offers.json untouched.');
-  process.exit(0);
+  throw new Error('No current complete flyers; preserving existing offers.json');
 }
 if (JSON.stringify(unique) !== JSON.stringify(previous.offers || [])) {
   await writeFile(OUTPUT, JSON.stringify({ updatedAt: new Date().toISOString(), offers: unique }, null, 2) + '\n');
