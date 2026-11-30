@@ -112,22 +112,36 @@ function attachCoverage(catalog, base, geoStoreIds, previousOffer) {
     coverageVerified: false, coverageMethod: region || national ? 'title-only' : 'not-provided' };
 }
 const today = Date.now();
+// Geographic verification is expensive (one request per store) and optional.
+// Normal daily updates preserve previously verified storeIds; verify explicitly
+// with ENABLE_GEO_VERIFY=1 on a separately supervised run.
+const ENABLE_GEO_VERIFY = process.env.ENABLE_GEO_VERIFY === '1';
 const isHttps = s => { try { return new URL(s).protocol === 'https:'; } catch { return false; } };
 async function json(url) {
   const response = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { Accept: 'application/json', 'User-Agent': 'LettHandel/1.0 (catalog metadata)' } });
   if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
   return response.json();
 }
-const previous = JSON.parse(await readFile(OUTPUT, 'utf8'));
+// A bad/missing local cache must not abort the scheduled job.
+let previous;
+try {
+  previous = JSON.parse(await readFile(OUTPUT, 'utf8'));
+  if (!Array.isArray(previous.offers)) throw new Error('Missing offers array');
+} catch (error) {
+  console.warn('Previous offers unavailable:', error.message);
+  previous = { offers: [] };
+}
 const dateMs = value => {
   if (!value) return null;
   const date = Date.parse(String(value).replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
   return Number.isFinite(date) ? date : null;
 };
 const stillValid = o => !o.validTo || (dateMs(o.validTo) != null && dateMs(o.validTo) >= today);
-const previousActive = (previous.offers || []).filter(o =>
-  isHttps(o.imageUrl) && Array.isArray(o.pages) && o.pages.length > 0 && stillValid(o)
+const previousUsable = (previous.offers || []).filter(o =>
+  o && isHttps(o.imageUrl) && Array.isArray(o.pages) && o.pages.length > 0
 );
+// Do not republish expired flyers as active offers.
+const previousActive = previousUsable.filter(stillValid);
 const updated = [];
 let successfulDealers = 0, failedDealers = 0;
 for (const [chain, dealerId] of DEALERS) {
@@ -141,7 +155,7 @@ for (const [chain, dealerId] of DEALERS) {
       dateMs(c.run_till) != null && dateMs(c.run_till) >= today
     ).sort((a, b) => (dateMs(b.publish) || 0) - (dateMs(a.publish) || 0)).slice(0, 30);
     let geoCoverage = new Map();
-    try { geoCoverage = await sourceGeoCoverage(dealerId, active, chain); }
+    try { if (ENABLE_GEO_VERIFY) geoCoverage = await sourceGeoCoverage(dealerId, active, chain); }
     catch (error) { console.warn(chain + ': geo metadata unavailable: ' + error.message); }
     let count = 0;
     for (const catalog of active) {
@@ -154,7 +168,7 @@ for (const [chain, dealerId] of DEALERS) {
         }
         const imageUrl = isHttps(catalog.images?.view) ? catalog.images.view : pages[0];
         const offerId = dealerId + '-' + catalog.id;
-        const oldMatch = previousActive.find(o => o.id === offerId);
+        const oldMatch = previousUsable.find(o => o.id === offerId);
         updated.push(attachCoverage(catalog, {
           id: offerId, chain,
           title: chain + ' – ' + (catalog.label || 'kundeavis'),
@@ -178,13 +192,17 @@ for (const [chain, dealerId] of DEALERS) {
   }
 }
 if (!successfulDealers) {
-  throw new Error('All dealer feeds failed: keeping existing offers');
+  console.warn('All dealer feeds failed. Keeping last published offers.json untouched.');
+  process.exit(0);
 }
 const names = new Set(DEALERS.map(([name]) => name));
 updated.push(...previousActive.filter(o => !names.has(o.chain)));
 const unique = [...new Map(updated.map(o => [o.id, o])).values()]
   .sort((a, b) => a.chain.localeCompare(b.chain, 'nb') || a.id.localeCompare(b.id));
-if (!unique.length) throw new Error('No complete current flyer images; keeping existing offers');
+if (!unique.length) {
+  console.warn('No current complete flyers found. Keeping last published offers.json untouched.');
+  process.exit(0);
+}
 if (JSON.stringify(unique) !== JSON.stringify(previous.offers || [])) {
   await writeFile(OUTPUT, JSON.stringify({ updatedAt: new Date().toISOString(), offers: unique }, null, 2) + '\n');
   console.log('Published ' + unique.length + ' complete flyers; ' + failedDealers + ' dealer feeds failed');
