@@ -18,7 +18,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node scripts/update-offers.mjs
+      - name: Check updater syntax
+        run: node --check scripts/update-offers.mjs
+      - name: Fetch authorized catalogs
+        env:
+          TJEK_API_KEY: ${{ secrets.TJEK_API_KEY }}
+        run: node scripts/update-offers.mjs
       - name: Commit changed offers
         run: |
           if ! git diff --quiet -- data/offers.json; then
