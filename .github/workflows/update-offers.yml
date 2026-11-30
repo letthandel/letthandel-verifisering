@@ -1,35 +1,47 @@
-name: Update offers
+name: Check official offer sources
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'scripts/update-offers.mjs'
+      - 'data/official-offers.json'
       - '.github/workflows/update-offers.yml'
   schedule:
     - cron: '17 5 * * *'
 permissions:
-  contents: write
+  contents: read
 jobs:
-  update:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check updater syntax
-        run: node --check scripts/update-offers.mjs
-      - name: Fetch authorized catalogs
-        env:
-          TJEK_API_KEY: ${{ secrets.TJEK_API_KEY }}
-        run: node scripts/update-offers.mjs
-      - name: Commit changed offers
+      - name: Validate and check official retailer links
         run: |
-          if ! git diff --quiet -- data/offers.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add data/offers.json
-            git commit -m "Update offers"
-            git push
-          fi
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const { schemaVersion, sources } = JSON.parse(await readFile('data/official-offers.json', 'utf8'));
+          if (schemaVersion !== 1 || !Array.isArray(sources) || !sources.length) throw new Error('Invalid official source directory');
+          const names = new Set();
+          for (const { chain, url, kind } of sources) {
+            const parsed = new URL(url);
+            if (!chain || names.has(chain) || kind !== 'official-link' || parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new Error('Invalid source: ' + chain);
+            names.add(chain);
+          }
+          let failures = 0;
+          for (const { chain, url } of sources) {
+            try {
+              const response = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { Accept: 'text/html,application/pdf', 'User-Agent': 'LettHandel/1.0 (official link check)' } });
+              await response.body?.cancel();
+              if (!response.ok) throw new Error('HTTP ' + response.status);
+              console.log(chain + ': link responded ' + response.status);
+            } catch (error) {
+              failures++;
+              console.warn('::warning::' + chain + ': link check failed: ' + error.message);
+            }
+          }
+          console.log('Checked ' + names.size + ' official links; ' + failures + ' failures. This checks links, not flyer validity or image availability.');
+          if (failures === names.size) throw new Error('All official link checks failed; directory retained.');
+          NODE
