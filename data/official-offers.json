@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "chain": "Rema 1000",
+      "url": "https://www.rema.no/kampanjer/",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Kiwi",
+      "url": "https://kiwi.no/",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Extra",
+      "url": "https://www.coop.no/extra",
+      "kind": "official-link"
+    },
+    {
+      "chain": "MENY",
+      "url": "https://meny.no/kampanjer",
+      "kind": "official-link"
+    },
+    {
+      "chain": "SPAR",
+      "url": "https://spar.no/spar-kundeavis",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Joker",
+      "url": "https://joker.no/",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Bunnpris",
+      "url": "https://www.bunnpris.no/butikker",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Coop Prix",
+      "url": "https://www.coop.no/coop-prix/kundeavis/",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Coop Mega",
+      "url": "https://www.coop.no/coop-mega/kundeavis-fra-coop-mega",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Obs",
+      "url": "https://www.obs.no/kampanjer/denne-ukens-tilbud",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Europris",
+      "url": "https://www.europris.no/kundeavis",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Matkroken",
+      "url": "https://www.coop.no/coop-marked-matkroken",
+      "kind": "official-link"
+    },
+    {
+      "chain": "Nærbutikken",
+      "url": "https://narbutikken.no/",
+      "kind": "official-link"
+    }
+  ]
+}
