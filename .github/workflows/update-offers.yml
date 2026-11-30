@@ -1,6 +1,10 @@
 name: Update offers
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/update-offers.mjs'
+      - '.github/workflows/update-offers.yml'
   schedule:
     - cron: '17 5 * * *'
 permissions:
