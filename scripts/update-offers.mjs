@@ -12,6 +12,8 @@ const DEALERS = [
 const CATALOGS = dealerId => 'https://api.etilbudsavis.dk/v2/catalogs?dealer_ids=' + encodeURIComponent(dealerId) + '&order_by=publication_date&r_locale=en_US';
 const PAGES = id => `https://api.etilbudsavis.dk/v2/catalogs/${encodeURIComponent(id)}/pages?r_locale=en_US`;
 const OUTPUT = 'data/offers.json';
+const API_KEY = process.env.TJEK_API_KEY?.trim();
+if (!API_KEY) throw new Error('Missing TJEK_API_KEY: configure a valid provider-issued API key in GitHub Actions secrets. Existing offers are unchanged.');
 
 // Query geographical catalog availability only when the source actually behaves
 // differently at different coordinates. A title like "Nord" is not itself a
@@ -128,6 +130,7 @@ async function json(url) {
         signal: AbortSignal.timeout(15000),
         headers: {
           Accept: 'application/json',
+          'X-API-Key': API_KEY,
           'User-Agent': 'LettHandel/1.0 (catalog metadata)'
         }
       });
@@ -146,8 +149,10 @@ async function json(url) {
       await pause(attempt * 1500);
     }
   }
-  throw new Error('Unable to fetch ' + new URL(url).pathname +
+  const error = new Error('Unable to fetch ' + new URL(url).pathname +
     ': ' + (lastError?.message || 'unknown error'));
+  error.status = lastError?.status;
+  throw error;
 }
 // A bad/missing local cache must not abort the scheduled job.
 let previous;
@@ -233,6 +238,9 @@ for (const [chain, dealerId] of DEALERS) {
     console.log(chain + ': ' + count + ' complete flyers');
     successfulDealers++;
   } catch (error) {
+    if (error.status === 401 || error.status === 403) {
+      throw new Error('Tjek rejected API access (HTTP ' + error.status + '). Verify the provider-issued key and its catalog permissions. Existing offers are unchanged.');
+    }
     failedDealers++;
     failedChains.push(chain + ': ' + error.message);
     const backup = previousActive.filter(o => o.chain === chain);
