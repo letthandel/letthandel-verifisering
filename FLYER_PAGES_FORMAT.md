@@ -18,7 +18,7 @@ Expo-appen kan vise en tilbudsavis direkte i appen når hvert tilbud i `data/off
 }
 ```
 
-Eksempellenkene er ikke virkelige. **Ikke legg inn generiske nettsidebilder som avisforsider.** Kontroller at hver kilde er en faktisk avisside, og at bruken er tillatt. Innhentingsskriptet trenger fortsatt en pålitelig bildekilde og må utvides for å fylle `pages` automatisk.
+Eksempellenkene er ikke virkelige. **Ikke legg inn generiske nettsidebilder som avisforsider.** Kontroller at hver kilde er en faktisk avisside, og at bruken er tillatt. Den godkjente kilden leverer bildelenkene i `pages`.
 
 ## Automatisk publisering fra en godkjent kilde
 
