@@ -13,7 +13,8 @@ const CATALOGS = dealerId => 'https://api.etilbudsavis.dk/v2/catalogs?dealer_ids
 const PAGES = id => `https://api.etilbudsavis.dk/v2/catalogs/${encodeURIComponent(id)}/pages?r_locale=en_US`;
 const OUTPUT = 'data/offers.json';
 const API_KEY = process.env.TJEK_API_KEY?.trim();
-if (!API_KEY) throw new Error('Missing TJEK_API_KEY: configure a valid provider-issued API key in GitHub Actions secrets. Existing offers are unchanged.');
+// Anonymous requests are allowed only when the provider accepts them.
+if (!API_KEY) console.log('No TJEK_API_KEY configured; trying the original unauthenticated catalog request.');
 
 // Query geographical catalog availability only when the source actually behaves
 // differently at different coordinates. A title like "Nord" is not itself a
@@ -130,7 +131,7 @@ async function json(url) {
         signal: AbortSignal.timeout(15000),
         headers: {
           Accept: 'application/json',
-          'X-API-Key': API_KEY,
+          ...(API_KEY ? { 'X-API-Key': API_KEY } : {}),
           'User-Agent': 'LettHandel/1.0 (catalog metadata)'
         }
       });
@@ -239,7 +240,7 @@ for (const [chain, dealerId] of DEALERS) {
     successfulDealers++;
   } catch (error) {
     if (error.status === 401 || error.status === 403) {
-      throw new Error('Tjek rejected API access (HTTP ' + error.status + '). Verify the provider-issued key and its catalog permissions. Existing offers are unchanged.');
+      throw new Error('Tjek rejected API access (HTTP ' + error.status + '). ' + (API_KEY ? 'Verify the provider-issued key and its catalog permissions.' : 'Anonymous access was rejected; authorized provider access is required.') + ' Existing offers are unchanged.');
     }
     failedDealers++;
     failedChains.push(chain + ': ' + error.message);
