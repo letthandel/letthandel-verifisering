@@ -178,10 +178,25 @@ for (const [chain, dealerId] of DEALERS) {
         }, geoCoverage.get(String(catalog.id)), oldMatch));
         count++;
       } catch (error) {
-        console.warn(chain + ' catalog ' + catalog.id + ': ' + error.message);
+        // Keep the previous complete, still-valid edition when only this one
+        // catalog's page endpoint has failed. Do not drop the whole chain.
+        const cached = previousActive.find(o => o.id === dealerId + '-' + catalog.id);
+        if (cached) {
+          updated.push(cached);
+          count++;
+        }
+        console.warn(chain + ' catalog ' + catalog.id + ': ' + error.message +
+          (cached ? ' (reusing valid cached pages)' : ' (skipping catalog)'));
       }
     }
     if (active.length && count === 0) throw new Error('No complete published catalog pages');
+    // Some APIs return an empty list during outages instead of a HTTP error.
+    // Keep still-valid existing flyers in that case.
+    if (!active.length) {
+      const backup = previousActive.filter(o => o.chain === chain);
+      updated.push(...backup);
+      console.warn(chain + ': no active catalogs returned; preserving ' + backup.length + ' valid cached flyers');
+    }
     console.log(chain + ': ' + count + ' complete flyers');
     successfulDealers++;
   } catch (error) {
@@ -197,7 +212,7 @@ if (!successfulDealers) {
 }
 const names = new Set(DEALERS.map(([name]) => name));
 updated.push(...previousActive.filter(o => !names.has(o.chain)));
-const unique = [...new Map(updated.map(o => [o.id, o])).values()]
+const unique = [...new Map(updated.filter(stillValid).map(o => [o.id, o])).values()]
   .sort((a, b) => a.chain.localeCompare(b.chain, 'nb') || a.id.localeCompare(b.id));
 if (!unique.length) {
   console.warn('No current complete flyers found. Keeping last published offers.json untouched.');
