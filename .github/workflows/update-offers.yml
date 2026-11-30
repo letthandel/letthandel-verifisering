@@ -2,6 +2,7 @@ name: Update offers
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - 'scripts/update-offers.mjs'
       - '.github/workflows/update-offers.yml'
@@ -9,22 +10,34 @@ on:
     - cron: '17 5 * * *'
 permissions:
   contents: write
+concurrency:
+  group: update-offers-${{ github.ref }}
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node scripts/update-offers.mjs
+      - name: Hent og valider tilbudsaviser
+        env:
+          OFFERS_FEED_URL: ${{ vars.OFFERS_FEED_URL }}
+          OFFERS_FEED_TOKEN: ${{ secrets.OFFERS_FEED_TOKEN }}
+        run: node scripts/update-offers.mjs
       - name: Commit changed offers
         run: |
-          if ! git diff --quiet -- data/offers.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add data/offers.json
-            git commit -m "Update offers"
+          if git diff --quiet -- data/offers.json; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/offers.json
+          git commit -m "Update offers"
+          if ! git push; then
+            git pull --rebase
             git push
           fi
